@@ -96,18 +96,3 @@ def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResu
     service = require_service(module)
     entry, message = service.run_action(entry_id, payload.action.strip())
     return ActionResult(ok=entry is not None, message=message, entry=entry)
-
-
-@router.get("/_cross/snapshot")
-def cross_module_snapshot() -> dict[str, object]:
-    """跨模块联动快照：返回所有模块间联动的当前状态。"""
-    from app.services.cross_module import cross_module_snapshot as get_snapshot
-    return get_snapshot()
-
-
-@router.post("/_cross/dataflow")
-def execute_data_flow(payload: ActionPayload) -> dict[str, object]:
-    """执行跨模块数据流编排。payload.action 为数据流名称，payload.remark 为参数。"""
-    from app.services.data_flow import execute_flow
-    result = execute_flow(payload.action, payload.remark)
-    return {"ok": True, "flow": payload.action, "result": result}

@@ -107,6 +107,13 @@
       </div>
     </details>
 
+    <!-- 场地改场与预定回执面板 -->
+    <VenueFlowPanel
+      v-if="meta.key === 'schedule' || meta.key === 'venue'"
+      :module-key="meta.key"
+      @changed="reload"
+    />
+
     <!-- 数据流面板 -->
     <details v-if="crossModules && Object.keys(crossModules).length > 0" class="cross-panel" data-testid="dataflow-panel">
       <summary>数据流编排</summary>
@@ -140,6 +147,7 @@ import {
   executeDataFlow,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
+import VenueFlowPanel from '@/views/VenueFlowPanel.vue'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)

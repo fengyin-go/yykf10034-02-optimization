@@ -225,30 +225,67 @@ def on_team_checkin_confirmed(checkin_entry: dict[str, Any]) -> list[str]:
 # 逻辑：venue 预定后，检查 schedule 中同一日期同一场地的冲突。
 # ─────────────────────────────────────────────
 def on_venue_booked(venue_entry: dict[str, Any]) -> list[str]:
-    """场地预定 → 检查赛程编排的场地冲突。"""
+    """场地预定 → 检查赛程编排的场地冲突。
+
+    以「回单是否形成正式占用」为准：只有被别的比赛占住，才把对应赛程标记为异常；
+    赛程自己的占用回单、正在办理的改场通知都只是提醒，不制造假冲突。
+    """
+    from app.services import venue_flow
+
     logs: list[str] = []
     venue_name = str(venue_entry.get("场地名称", ""))
     booking_date = str(venue_entry.get("预定日期", ""))
 
+    occupancy = venue_flow.occupancy_of(venue_name, booking_date)
+    occupied_by = str(occupancy.get("关联赛程", "")) if occupancy.get("是否已占用") else ""
+
     conflicts: list[str] = []
-    schedules = store.rows("schedule")
-    for s in schedules:
-        s_venue = str(s.get("比赛场地", ""))
-        s_date = str(s.get("比赛日期", ""))
-        if venue_name.casefold() in s_venue.casefold() and booking_date == s_date:
-            conflicts.append(f"赛程单 {s['id']}（{s.get('对阵双方', '')}）")
+    reminders: list[str] = []
+    for s in store.rows("schedule"):
+        if venue_name.casefold() not in str(s.get("比赛场地", "")).casefold():
+            continue
+        if booking_date != str(s.get("比赛日期", "")):
+            continue
+        schedule_id = str(s.get("id", ""))
+        if occupancy.get("是否已占用") and occupied_by and occupied_by != schedule_id:
+            conflicts.append(
+                f"赛程单 {schedule_id}（{s.get('对阵双方', '')}）对外场地「{venue_name}」"
+                f"已被回单 {occupancy.get('占用回单')} 占用"
+            )
             s["abnormal"] = True
-            s["备注说明"] = f"场地冲突警告：场地「{venue_name}」在 {booking_date} 被预定"
+            note = f"场地冲突警告：场地「{venue_name}」在 {booking_date} 已被其他比赛回单 {occupancy.get('占用回单')} 占用"
+            if note not in str(s.get("备注说明", "")):
+                s["备注说明"] = f"{s.get('备注说明', '')} | {note}".strip(" |")
+            continue
+        active_change = venue_flow.active_change_for_schedule(schedule_id)
+        if active_change is not None:
+            reminders.append(
+                f"赛程单 {schedule_id} 的改场通知 {active_change.get('通知编号')} 正在办理，"
+                f"原场地占用未释放"
+            )
+            continue
+        receipts = venue_flow.latest_receipt_for_schedule(schedule_id)
+        if receipts.get("改场结果") == "改到候选场地":
+            reminders.append(
+                f"赛程单 {schedule_id} 已按回执 {receipts.get('回执编号')} 搬到"
+                f"「{receipts.get('对外生效场地')}」，原场地占用已释放"
+            )
+        else:
+            reminders.append(
+                f"赛程单 {schedule_id}（{s.get('对阵双方', '')}）当前对外使用「{venue_name}」"
+            )
 
     if conflicts:
         logs.append(
-            f"[venue→schedule] 场地「{venue_name}」在 {booking_date} 存在 {len(conflicts)} 个冲突："
+            f"[venue→schedule] 场地「{venue_name}」在 {booking_date} 与 {len(conflicts)} 个赛程冲突："
             + "；".join(conflicts)
         )
     else:
         logs.append(
-            f"[venue→schedule] 场地「{venue_name}」在 {booking_date} 无赛程冲突"
+            f"[venue→schedule] 场地「{venue_name}」在 {booking_date} 无其他比赛的赛程冲突"
         )
+    if reminders:
+        logs.append("[venue→schedule] 同场馆赛程核对：" + "；".join(reminders))
     return logs
 
 
@@ -326,6 +363,7 @@ def cross_module_snapshot() -> dict[str, Any]:
     """返回所有跨模块联动的当前状态概览。"""
     modules = [
         "schedule", "score", "ranking", "protest", "venue",
+        "venue_change", "venue_booking", "venue_receipt",
         "doping", "team_checkin", "team",
     ]
 
